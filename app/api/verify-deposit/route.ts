@@ -1,14 +1,23 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createAuthenticatedSupabaseClient, createSupabaseAdminClient } from "@/lib/supabase/server";
+import { sendTransactionalEmail } from "@/lib/email";
 
 export const runtime = "nodejs";
 
 type Chain = "TRON" | "BSC";
+type TxMode = "onchain" | "offchain";
 type PackageRow = { id: string; amount_usd: string | number };
 type VerifiedTransfer = { sender: string; recipient: string; token: string; amount: bigint; decimals: number };
 
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const RECEIPT_BUCKET = "deposit-receipts";
+const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
+const RECEIPT_TYPES = new Map([
+  ["image/png", "png"],
+  ["image/jpeg", "jpg"],
+  ["image/webp", "webp"],
+]);
 
 export async function POST(request: Request) {
   const supabase = await createAuthenticatedSupabaseClient();
@@ -18,25 +27,48 @@ export async function POST(request: Request) {
   }
 
   let body: unknown;
+  let receipt: File | null = null;
   try {
-    body = await request.json();
+    if (request.headers.get("content-type")?.includes("multipart/form-data")) {
+      const formData = await request.formData();
+      body = {
+        chain: formData.get("chain"),
+        packageId: formData.get("packageId"),
+        txid: formData.get("txid"),
+        submittedAmount: formData.get("submittedAmount"),
+      };
+      const file = formData.get("receipt");
+      if (typeof File !== "undefined" && file instanceof File && file.size > 0) receipt = file;
+    } else {
+      body = await request.json();
+    }
   } catch {
-    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
+    return NextResponse.json({ error: "Could not read the deposit submission." }, { status: 400 });
   }
 
-  if (!isRecord(body) || !isChain(body.chain) || typeof body.packageId !== "string" || typeof body.txHash !== "string") {
-    return NextResponse.json({ error: "Provide a supported network, package, and transaction hash." }, { status: 400 });
+  if (!isRecord(body) || !isChain(body.chain) || typeof body.packageId !== "string") {
+    return NextResponse.json({ error: "Provide a supported network and package." }, { status: 400 });
   }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.packageId)) {
     return NextResponse.json({ error: "Package ID is invalid." }, { status: 400 });
   }
 
-  const txHash = body.txHash.trim();
-  const validHash = body.chain === "TRON"
-    ? /^[a-fA-F0-9]{64}$/.test(txHash)
-    : /^(0x)?[a-fA-F0-9]{64}$/i.test(txHash);
-  if (!validHash) {
-    return NextResponse.json({ error: "Transaction hash format is invalid for the selected network." }, { status: 400 });
+  const rawTxid = typeof body.txid === "string" ? body.txid : body.txHash;
+  if (typeof rawTxid !== "string") {
+    return NextResponse.json({ error: "Enter a transaction hash or exchange reference ID." }, { status: 400 });
+  }
+  const txid = rawTxid.trim();
+  const mockDepositEnabled = process.env.NODE_ENV !== "production" && process.env.ENABLE_MOCK_DEPOSIT === "true";
+  const isMockTxHash = mockDepositEnabled && txid.startsWith("TEST-");
+  const isMockUnderpayment = isMockTxHash && txid === "TEST-UNDERPAYMENT-3";
+  const txMode = getTxMode(body.chain, txid, isMockTxHash);
+  if (!txMode) {
+    return NextResponse.json({
+      error: "Enter a valid on-chain hash or a 6–64 character exchange reference ID without spaces.",
+    }, { status: 400 });
+  }
+  if (receipt && (receipt.size > MAX_RECEIPT_BYTES || !RECEIPT_TYPES.has(receipt.type))) {
+    return NextResponse.json({ error: "Receipt must be a PNG, JPG, or WEBP image under 5 MB." }, { status: 400 });
   }
 
   const admin = createSupabaseAdminClient();
@@ -54,12 +86,123 @@ export async function POST(request: Request) {
   if (!packageRow) {
     return NextResponse.json({ error: "Selected package does not exist or is inactive." }, { status: 400 });
   }
+  if (Number(packageRow.amount_usd) < 50) {
+    return NextResponse.json({ error: "Minimum recharge amount is $50 USDT." }, { status: 400 });
+  }
+
+  const submittedAmount = typeof body.submittedAmount === "string"
+    ? Number(body.submittedAmount)
+    : null;
+  if (txMode === "offchain") {
+    if (submittedAmount === null || !Number.isFinite(submittedAmount) || submittedAmount <= 0) {
+      return NextResponse.json({ error: "Enter the actual USDT amount sent." }, { status: 400 });
+    }
+  }
+
+  const normalizedTxid = txMode === "onchain" && body.chain === "BSC"
+    ? `0x${txid.replace(/^0x/i, "").toLowerCase()}`
+    : txMode === "onchain" ? txid.toLowerCase() : txid;
+  const { data: existingDeposit, error: duplicateError } = await admin
+    .from("deposits")
+    .select("id")
+    .eq("chain", body.chain)
+    .eq("tx_hash", normalizedTxid)
+    .maybeSingle<{ id: string }>();
+  if (duplicateError) {
+    console.error("Deposit duplicate lookup failed:", duplicateError.message);
+    return NextResponse.json({ error: "Could not check whether this reference was already submitted." }, { status: 500 });
+  }
+  if (existingDeposit) {
+    return NextResponse.json({ error: "This transaction or reference ID has already been submitted." }, { status: 409 });
+  }
+
+  if (txMode === "offchain") {
+    let receiptPath: string | null = null;
+    if (receipt) {
+      const extension = RECEIPT_TYPES.get(receipt.type);
+      if (!extension) {
+        return NextResponse.json({ error: "Receipt must be a PNG, JPG, or WEBP image." }, { status: 400 });
+      }
+      receiptPath = `${user.id}/${randomUUID()}.${extension}`;
+      const { error: uploadError } = await admin.storage
+        .from(RECEIPT_BUCKET)
+        .upload(receiptPath, Buffer.from(await receipt.arrayBuffer()), {
+          contentType: receipt.type,
+          upsert: false,
+        });
+      if (uploadError) {
+        console.error("Deposit receipt upload failed:", uploadError.message);
+        return NextResponse.json({ error: "Could not store the receipt image. Please retry without it or contact support." }, { status: 500 });
+      }
+    }
+
+    const expectedAmount = String(packageRow.amount_usd);
+    const { error: insertError } = await admin.from("deposits").insert({
+      user_id: user.id,
+      package_id: packageRow.id,
+      chain: body.chain,
+      tx_hash: normalizedTxid,
+      amount_usd: expectedAmount,
+      status: "pending_admin_approval",
+      tx_mode: "offchain",
+      expected_amount: expectedAmount,
+      submitted_amount: submittedAmount !== null ? String(submittedAmount) : expectedAmount,
+      receipt_path: receiptPath,
+      verified_at: null,
+    });
+    if (insertError) {
+      if (receiptPath) {
+        const { error: cleanupError } = await admin.storage.from(RECEIPT_BUCKET).remove([receiptPath]);
+        if (cleanupError) console.error("Could not remove orphaned deposit receipt:", cleanupError.message);
+      }
+      if (insertError.code === "23505") {
+        return NextResponse.json({ error: "This transaction or reference ID has already been submitted." }, { status: 409 });
+      }
+      console.error("Off-chain deposit submission failed:", insertError.message);
+      return NextResponse.json({ error: "Could not submit this reference for admin review." }, { status: 500 });
+    }
+
+    const { data: adminProfiles } = await admin
+      .from("profiles")
+      .select("email")
+      .eq("role", "admin");
+    await sendTransactionalEmail({
+      to: (adminProfiles ?? []).map((profile) => profile.email).filter((email): email is string => Boolean(email)),
+      subject: "New deposit awaiting approval",
+      text: `${user.email ?? "A user"} submitted a ${body.chain} deposit reference for $${submittedAmount} USDT against the $${packageRow.amount_usd} package. Reference: ${normalizedTxid}`,
+    });
+    if (user.email) {
+      await sendTransactionalEmail({
+        to: [user.email],
+        subject: "Deposit submitted for review",
+        text: `Your ${body.chain} deposit reference for $${submittedAmount} USDT was submitted for admin review. The package will activate only after approval.`,
+      });
+    }
+
+    return NextResponse.json({
+      status: "pending_admin_approval",
+      message: "Reference submitted for admin approval. No wallet balance or package was credited yet.",
+    }, { status: 202 });
+  }
 
   let transfer: VerifiedTransfer;
   try {
-    transfer = body.chain === "TRON"
-      ? await verifyTronTransfer(txHash)
-      : await verifyBscTransfer(txHash);
+    if (isMockTxHash) {
+      const decimals = body.chain === "TRON" ? 6 : 18;
+      transfer = {
+        sender: body.chain === "TRON"
+          ? "410000000000000000000000000000000000000000"
+          : "0x0000000000000000000000000000000000000001",
+        recipient: requiredEnv(body.chain === "TRON" ? "NEXT_PUBLIC_TRON_USDT_ADDRESS" : "NEXT_PUBLIC_BSC_USDT_ADDRESS"),
+        token: requiredEnv(body.chain === "TRON" ? "TRON_USDT_CONTRACT" : "BSC_USDT_CONTRACT"),
+        amount: toTokenUnits(isMockUnderpayment ? 3 : packageRow.amount_usd, decimals),
+        decimals,
+      };
+    } else {
+      transfer = body.chain === "TRON"
+        ? await verifyTronTransfer(txid)
+        : await verifyBscTransfer(txid);
+    }
   } catch (error) {
     if (error instanceof ProviderError) {
       console.error("Blockchain provider error:", error.message);
@@ -79,17 +222,52 @@ export async function POST(request: Request) {
     : normalizeEvmAddress(transfer.token) === normalizeEvmAddress(expectedWallet);
   const expectedUnits = toTokenUnits(packageRow.amount_usd, transfer.decimals);
 
-  if (!recipientMatches || !tokenMatches || transfer.amount !== expectedUnits) {
-    return NextResponse.json({ error: "Confirmed transfer does not match the configured USDT token, receiving wallet, and exact package amount." }, { status: 422 });
+  if (!recipientMatches || !tokenMatches) {
+    return NextResponse.json({ error: "Confirmed transfer does not match the configured USDT token and receiving wallet." }, { status: 422 });
+  }
+  if (transfer.amount <= 0n) {
+    return NextResponse.json({ error: "Confirmed transfer amount must be greater than zero." }, { status: 422 });
+  }
+
+  const verifiedAmount = tokenUnitsToDecimal(transfer.amount, transfer.decimals);
+
+  if (transfer.amount < expectedUnits) {
+    const { error: recordError } = await admin.from("deposits").insert({
+      user_id: user.id,
+      package_id: packageRow.id,
+      chain: body.chain,
+      tx_hash: normalizedTxid,
+      from_address: transfer.sender,
+      amount_usd: verifiedAmount,
+      status: "pending",
+      tx_mode: "onchain",
+      expected_amount: String(packageRow.amount_usd),
+      submitted_amount: String(packageRow.amount_usd),
+      verified_amount: verifiedAmount,
+      verified_at: new Date().toISOString(),
+    });
+
+    if (recordError) {
+      if (recordError.code === "23505") {
+        return NextResponse.json({ error: "This transaction has already been used." }, { status: 409 });
+      }
+      console.error("Underpayment recording failed:", recordError.message);
+      return NextResponse.json({ error: "Underpayment was verified but could not be recorded. Contact support before retrying." }, { status: 500 });
+    }
+
+    return NextResponse.json({
+      message: `Confirmed $${tokenUnitsToDecimal(transfer.amount, transfer.decimals)} USDT transfer recorded as pending against the $${packageRow.amount_usd} package. No balance or package was credited.`,
+    }, { status: 202 });
   }
 
   const { error: processError } = await admin.rpc("process_verified_deposit", {
     p_user_id: user.id,
-    p_tx_hash: body.chain === "BSC" ? `0x${txHash.replace(/^0x/i, "").toLowerCase()}` : txHash.toLowerCase(),
+    p_tx_hash: normalizedTxid,
     p_chain: body.chain,
     p_package_id: packageRow.id,
     p_amount_usd: String(packageRow.amount_usd),
     p_from_address: transfer.sender,
+    p_verified_amount: verifiedAmount,
   });
 
   if (processError) {
@@ -100,7 +278,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Deposit was verified but could not be recorded. Contact support before retrying." }, { status: 500 });
   }
 
-  return NextResponse.json({ message: "Deposit verified and package activated." });
+  return NextResponse.json({
+    status: "confirmed",
+    message: `Deposit verified ($${verifiedAmount} USDT received) and package activated.`,
+  });
+}
+
+function getTxMode(chain: Chain, txid: string, isMock: boolean): TxMode | null {
+  if (isMock) return "onchain";
+  if (chain === "BSC" && /^0x[a-fA-F0-9]{64}$/.test(txid)) return "onchain";
+  if (chain === "TRON" && /^[a-fA-F0-9]{64}$/.test(txid)) return "onchain";
+  if (/^0x/i.test(txid)) return null;
+  return /^[A-Za-z0-9_-]{6,64}$/.test(txid) ? "offchain" : null;
 }
 
 async function verifyBscTransfer(txHash: string): Promise<VerifiedTransfer> {
@@ -232,6 +421,13 @@ function toTokenUnits(amount: string | number, decimals: number): bigint {
   const [whole, fraction = ""] = value.split(".");
   if (fraction.length > decimals) throw new Error("Package amount has unsupported precision.");
   return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, "0") || "0");
+}
+
+function tokenUnitsToDecimal(amount: bigint, decimals: number): string {
+  const scale = 10n ** BigInt(decimals);
+  const whole = amount / scale;
+  const fraction = (amount % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
 function normalizeEvmAddress(address: string): string {

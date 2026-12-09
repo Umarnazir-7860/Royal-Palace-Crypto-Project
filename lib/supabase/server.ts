@@ -23,11 +23,34 @@ export async function createAuthenticatedSupabaseClient() {
 }
 
 export function createSupabaseAdminClient() {
+  const serviceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY");
+  if (!isServiceRoleKey(serviceKey)) {
+    throw new Error(
+      "SUPABASE_SERVICE_ROLE_KEY is not a server service-role key. Use a Supabase secret key (sb_secret_...) or legacy service_role JWT.",
+    );
+  }
+
   return createClient(
     requiredEnv("NEXT_PUBLIC_SUPABASE_URL"),
-    requiredEnv("SUPABASE_SERVICE_ROLE_KEY"),
+    serviceKey,
     { auth: { autoRefreshToken: false, persistSession: false } },
   );
+}
+
+function isServiceRoleKey(key: string): boolean {
+  if (key.startsWith("sb_secret_")) return true;
+
+  const payload = key.split(".")[1];
+  if (!payload) return false;
+
+  try {
+    const claims: { role?: unknown } = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8"),
+    );
+    return claims.role === "service_role";
+  } catch {
+    return false;
+  }
 }
 
 function requiredEnv(name: string): string {
