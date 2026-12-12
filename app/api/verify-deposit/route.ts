@@ -193,7 +193,7 @@ export async function POST(request: Request) {
         sender: body.chain === "TRON"
           ? "410000000000000000000000000000000000000000"
           : "0x0000000000000000000000000000000000000001",
-        recipient: requiredEnv(body.chain === "TRON" ? "NEXT_PUBLIC_TRON_USDT_ADDRESS" : "NEXT_PUBLIC_BSC_USDT_ADDRESS"),
+        recipient: requiredEnv(body.chain === "TRON" ? "TRON_USDT_ADDRESS" : "BSC_USDT_ADDRESS"),
         token: requiredEnv(body.chain === "TRON" ? "TRON_USDT_CONTRACT" : "BSC_USDT_CONTRACT"),
         amount: toTokenUnits(isMockUnderpayment ? 3 : packageRow.amount_usd, decimals),
         decimals,
@@ -213,7 +213,7 @@ export async function POST(request: Request) {
   }
 
   const expectedWallet = requiredEnv(body.chain === "TRON" ? "TRON_USDT_CONTRACT" : "BSC_USDT_CONTRACT");
-  const expectedRecipient = requiredEnv(body.chain === "TRON" ? "NEXT_PUBLIC_TRON_USDT_ADDRESS" : "NEXT_PUBLIC_BSC_USDT_ADDRESS");
+  const expectedRecipient = requiredEnv(body.chain === "TRON" ? "TRON_USDT_ADDRESS" : "BSC_USDT_ADDRESS");
   const recipientMatches = body.chain === "TRON"
     ? normalizeTronAddress(transfer.recipient) === normalizeTronAddress(expectedRecipient)
     : normalizeEvmAddress(transfer.recipient) === normalizeEvmAddress(expectedRecipient);
@@ -320,8 +320,8 @@ async function verifyBscTransfer(txHash: string): Promise<VerifiedTransfer> {
     throw new Error("Configured token has unsupported decimals.");
   }
 
-  const wallet = typeof process.env.NEXT_PUBLIC_BSC_USDT_ADDRESS === "string"
-    ? normalizeEvmAddress(process.env.NEXT_PUBLIC_BSC_USDT_ADDRESS)
+  const wallet = typeof process.env.BSC_USDT_ADDRESS === "string"
+    ? normalizeEvmAddress(process.env.BSC_USDT_ADDRESS)
     : "";
   if (normalizeEvmAddress(String(transaction.to ?? "")) !== normalizeEvmAddress(tokenContract)) {
     throw new Error("Transaction did not call the configured BEP-20 USDT contract.");
@@ -389,7 +389,7 @@ async function verifyTronTransfer(txHash: string): Promise<VerifiedTransfer> {
   if (!isRecord(payload) || !Array.isArray(payload.data)) throw new Error("TronGrid returned an invalid response.");
 
   const contract = normalizeTronAddress(requiredEnv("TRON_USDT_CONTRACT"));
-  const recipient = normalizeTronAddress(requiredEnv("NEXT_PUBLIC_TRON_USDT_ADDRESS"));
+  const recipient = normalizeTronAddress(requiredEnv("TRON_USDT_ADDRESS"));
   const matches = payload.data.filter((event): event is Record<string, unknown> => {
     if (!isRecord(event) || event.event_name !== "Transfer" || !isRecord(event.result)) return false;
     const tokenInfo = isRecord(event.token_info) ? event.token_info : {};
