@@ -36,7 +36,10 @@ export function PasswordRecoveryForm({ mode }: PasswordRecoveryFormProps) {
       const supabase = createSupabaseBrowserClient();
       if (!isUpdate) {
         const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: new URL("/auth/callback?next=/reset-password", window.location.origin).toString(),
+          redirectTo: new URL(
+            "/auth/callback?next=/reset-password",
+            process.env.NEXT_PUBLIC_SITE_URL || window.location.origin,
+          ).toString(),
         });
         if (error) {
           console.error("Could not request password reset:", error.message);

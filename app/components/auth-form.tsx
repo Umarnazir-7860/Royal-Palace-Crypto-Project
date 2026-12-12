@@ -86,7 +86,10 @@ export function AuthForm({ mode }: AuthFormProps) {
           password,
           options: {
             data: { referral_code: referralCode.trim() || null },
-            emailRedirectTo: new URL("/auth/callback", window.location.origin).toString(),
+            emailRedirectTo: new URL(
+              "/auth/callback",
+              process.env.NEXT_PUBLIC_SITE_URL || window.location.origin,
+            ).toString(),
           },
         });
 
@@ -173,24 +176,30 @@ export function AuthForm({ mode }: AuthFormProps) {
             </p>
           </div>
 
-          {isRegister && (
-            <div className="mb-4 grid grid-cols-2 rounded-xl border border-white/10 bg-black/20 p-1">
-              <Link
-                href="/login"
-                className="rounded-lg px-3 py-2.5 text-center text-sm font-medium text-white/45 transition hover:text-white/80"
-              >
-                Sign In
-              </Link>
-              <Link
-                href="/register"
-                aria-current="page"
-                className="rounded-lg bg-white/[0.08] px-3 py-2.5 text-center text-sm font-medium text-[#a3ff12] shadow-sm"
-              >
-                Sign Up
-              </Link>
-            </div>
-          )}
-
+          <div className="mb-4 grid grid-cols-2 rounded-xl border border-white/10 bg-black/20 p-1">
+            <Link
+              href="/login"
+              aria-current={!isRegister ? "page" : undefined}
+              className={`rounded-lg px-3 py-2.5 text-center text-sm font-medium shadow-sm ${
+                !isRegister
+                  ? "bg-white/[0.08] text-[#a3ff12]"
+                  : "text-white/45 transition hover:text-white/80"
+              }`}
+            >
+              Sign In
+            </Link>
+            <Link
+              href="/register"
+              aria-current={isRegister ? "page" : undefined}
+              className={`rounded-lg px-3 py-2.5 text-center text-sm font-medium shadow-sm ${
+                isRegister
+                  ? "bg-white/[0.08] text-[#a3ff12]"
+                  : "text-white/45 transition hover:text-white/80"
+              }`}
+            >
+              Sign Up
+            </Link>
+          </div>
           <form className={isRegister ? "space-y-2" : "space-y-3"} onSubmit={handleSubmit}>
             <label className="block">
               <span className="mb-2 block text-xs font-medium text-white/65">Email address</span>
@@ -288,6 +297,14 @@ export function AuthForm({ mode }: AuthFormProps) {
               Already have an account?{" "}
               <Link href="/login" className="font-medium text-[#a3ff12] transition hover:text-[#c3ff73]">
                 Sign in
+              </Link>
+            </p>
+          )}
+          {!isRegister && (
+            <p className="mt-4 text-center text-sm text-white/45">
+              Don&apos;t have an account?{" "}
+              <Link href="/register" className="font-medium text-[#a3ff12] transition hover:text-[#c3ff73]">
+                Sign up
               </Link>
             </p>
           )}
