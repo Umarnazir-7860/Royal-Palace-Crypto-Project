@@ -36,10 +36,10 @@ export default function RechargePage() {
   const [tierProgress, setTierProgress] = useState<MiningTierProgress | null>(null);
   const [balanceCheckError, setBalanceCheckError] = useState("");
   const [purchaseComplete, setPurchaseComplete] = useState(false);
+  const [walletAddresses, setWalletAddresses] = useState<{ TRON: string; BSC: string }>({ TRON: "", BSC: "" });
+  const [walletConfigError, setWalletConfigError] = useState("");
   const purchaseRequestId = useRef<string | null>(null);
-  const wallet = chain === "TRON"
-    ? process.env.NEXT_PUBLIC_TRON_USDT_ADDRESS ?? ""
-    : process.env.NEXT_PUBLIC_BSC_USDT_ADDRESS ?? "";
+  const wallet = walletAddresses[chain];
   const selectedPackage = packages.find((item) => item.amount === Number(amount));
   const selectedBonuses = selectedPackage
     ? PACKAGE_BONUS_RULES.find((rule) => rule.packageAmount === selectedPackage.amount)
@@ -64,6 +64,39 @@ export default function RechargePage() {
       setAmount(String(selected.amount));
       setPackageIntent(true);
     }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadWalletAddresses = async () => {
+      try {
+        const response = await fetch("/api/recharge-config", { cache: "no-store" });
+        if (!response.ok) throw new Error(`Wallet configuration request failed (${response.status}).`);
+        const result: unknown = await response.json();
+        if (
+          typeof result !== "object"
+          || result === null
+          || !("tronUsdtAddress" in result)
+          || typeof result.tronUsdtAddress !== "string"
+          || !("bscUsdtAddress" in result)
+          || typeof result.bscUsdtAddress !== "string"
+        ) {
+          throw new Error("Wallet configuration response was invalid.");
+        }
+        if (active) {
+          setWalletAddresses({ TRON: result.tronUsdtAddress, BSC: result.bscUsdtAddress });
+          setWalletConfigError("");
+        }
+      } catch (error) {
+        console.error("Could not load deposit wallet addresses:", error);
+        if (active) setWalletConfigError("Could not load deposit wallet addresses. Please refresh and try again.");
+      }
+    };
+
+    void loadWalletAddresses();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -199,7 +232,17 @@ export default function RechargePage() {
   return (
     <div className="mx-auto min-h-[calc(100vh-2.5rem)] max-w-lg bg-[#15171d] text-white md:min-h-0 md:max-w-2xl md:rounded-2xl md:border md:border-white/10">
       <header className="flex h-14 items-center justify-between border-b border-[#a3ff12]/70 px-4">
-        <Link href="/" aria-label="Back to dashboard" className="rounded-md p-1 text-white/80 hover:text-[#a3ff12]">
+        <Link
+          href="/"
+          aria-label="Back to dashboard"
+          onClick={(event) => {
+            if (step === 2) {
+              event.preventDefault();
+              setStep(1);
+            }
+          }}
+          className="rounded-md p-1 text-white/80 hover:text-[#a3ff12]"
+        >
           <ArrowLeft size={21} />
         </Link>
         <h1 className="text-base font-medium">Recharge</h1>
@@ -312,6 +355,9 @@ export default function RechargePage() {
                   <option value="TRON">USDT TRC20</option>
                   <option value="BSC">USDT BEP20</option>
                 </select>
+                {walletConfigError && (
+                  <p role="alert" className="mt-2 text-xs text-red-300">{walletConfigError}</p>
+                )}
 
                 <label htmlFor="amount" className="mt-5 block text-sm text-white/80">Package Amount</label>
                 <div className="mt-3 flex h-12 items-center rounded-xl border border-white/20 bg-[#202228] px-4 transition focus-within:border-[#a3ff12]/70">
