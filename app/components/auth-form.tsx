@@ -113,8 +113,7 @@ export function AuthForm({ mode }: AuthFormProps) {
       }
 
       isNavigating = true;
-      router.replace("/?auth=success");
-      router.refresh();
+      window.location.replace("/?auth=success");
     } catch (submitError) {
       console.error("Authentication request failed:", submitError);
       setToast({ type: "error", message: "We couldn't complete your request. Please check your connection and try again." });
