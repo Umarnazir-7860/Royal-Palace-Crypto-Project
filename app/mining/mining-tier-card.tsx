@@ -19,13 +19,7 @@ export function MiningTierCard({
 }) {
   const current = progress?.currentTier;
   const next = progress?.nextTier;
-  const currentMultiplier = current?.rateMultiplier ?? 1;
-  const rateBoostPercent = next
-    ? Math.round(((next.rateMultiplier / currentMultiplier) - 1) * 100)
-    : 0;
-  const extraDailyYield = next
-    ? next.rateMultiplier - currentMultiplier
-    : 0;
+  const extraDailyReward = next && current ? next.dailyReward - current.dailyReward : 0;
 
   return (
     <section
@@ -42,7 +36,7 @@ export function MiningTierCard({
         {current ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#a3ff12]/25 bg-[#a3ff12]/10 px-3 py-1 text-sm font-semibold text-[#c8ff80]">
             <Pickaxe size={14} />
-            {current.name} · {formatMultiplier(current.rateMultiplier)}
+            {current.name} · ${current.dailyReward.toFixed(2)}/day
           </span>
         ) : (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 px-3 py-1 text-sm text-white/50">
@@ -73,13 +67,12 @@ export function MiningTierCard({
                 </p>
                 {!isUnlocked && <Lock aria-label="Locked" size={13} className="shrink-0 text-white/35" />}
               </div>
-              <p className="mt-1 text-xs text-white/45">{formatMultiplier(tier.rateMultiplier)} rate</p>
+              <p className="mt-1 text-xs text-white/45">${tier.dailyReward.toFixed(2)}/day</p>
               <p className="mt-1 text-[10px] text-white/55">{formatRequirements(tier)}</p>
               {isCurrent && <p className="mt-2 text-[10px] font-semibold uppercase text-[#a3ff12]">Active</p>}
               {!isUnlocked && progress && (
                 <div className="mt-2 space-y-1 text-[10px] leading-4 text-white/45">
                   <p>Funds: ${money.format(progress.qualifyingFunds)}/${money.format(tier.depositRequirement)}</p>
-                  <p>Referrals: {progress.directReferralCount}/{tier.referralRequirement}</p>
                 </div>
               )}
             </div>
@@ -92,7 +85,7 @@ export function MiningTierCard({
           <span className="text-white/55">{next ? `Progress to ${next.name}` : "Tier progress"}</span>
           <span className="font-medium text-white">
             {progress
-              ? `Funds: $${money.format(progress.qualifyingFunds)}/$${money.format(next?.depositRequirement ?? current?.depositRequirement ?? 1000)} · Referrals: ${progress.directReferralCount}/${next?.referralRequirement ?? current?.referralRequirement ?? 20}`
+              ? `Qualifying funds: $${money.format(progress.qualifyingFunds)}/$${money.format(next?.depositRequirement ?? current?.depositRequirement ?? 500)}`
               : "—"}
           </span>
         </div>
@@ -115,21 +108,18 @@ export function MiningTierCard({
             {progress.remainingDeposit > 0
               ? `Add $${money.format(progress.remainingDeposit)} in qualifying funds`
               : `You meet ${next.name}'s funding requirement`}
-            {progress.remainingReferrals > 0
-              ? ` and get ${progress.remainingReferrals} more direct referral${progress.remainingReferrals === 1 ? "" : "s"}`
-              : ""}
             {current
-              ? `. Mining continues at ${current.name} (${formatMultiplier(current.rateMultiplier)}).`
-              : ` to unlock ${next.name}.`}
+              ? `. Mining continues at ${current.name} ($${current.dailyReward.toFixed(2)}/day).`
+              : ` to unlock ${next.name} ($${next.dailyReward.toFixed(2)}/day).`}
           </p>
         ) : progress ? (
-          <p className="mt-2 text-xs font-medium text-[#c8ff80]">Diamond is unlocked, the highest mining tier.</p>
+          <p className="mt-2 text-xs font-medium text-[#c8ff80]">Royal is unlocked, the highest mining tier.</p>
         ) : (
-          <p className="mt-2 text-xs text-white/40">Progress updates with your account funding and direct referrals.</p>
+          <p className="mt-2 text-xs text-white/40">Progress updates with your qualifying account funds.</p>
         )}
         {progress && (
           <p className="mt-2 text-[10px] leading-4 text-white/40">
-            Confirmed deposits, available balance, and wallet-funded package principal count toward funds; direct referrals are counted separately.
+            Confirmed deposits, available balance, and wallet-funded package principal count toward qualifying funds. Mining tiers no longer require referrals.
           </p>
         )}
         {error && <p role="alert" className="mt-2 text-xs text-red-300">{error}</p>}
@@ -142,19 +132,17 @@ export function MiningTierCard({
         </p>
         {next && current ? (
           <p className="mt-1.5 text-sm leading-5 text-white/75">
-            Reach ${money.format(next.depositRequirement)} in qualifying funds and {next.referralRequirement} direct referrals for a{" "}
-            <span className="font-semibold text-white">{rateBoostPercent}% faster rate</span>{" "}
-            ({formatMultiplier(current.rateMultiplier)} → {formatMultiplier(next.rateMultiplier)}) and an estimated{" "}
-            <span className="font-semibold text-white">+${extraDailyYield.toFixed(2)} per 24 hours</span>{" "}
-            compared with your current tier, based on a $1.00 base daily yield.
+            Reach ${money.format(next.depositRequirement)} in qualifying funds to earn{" "}
+            <span className="font-semibold text-white">${next.dailyReward.toFixed(2)} per day</span>{" "}
+            (+${extraDailyReward.toFixed(2)} per day compared with your current tier).
           </p>
         ) : next ? (
           <p className="mt-1.5 text-sm leading-5 text-white/75">
-            Unlock Starter with ${money.format(next.depositRequirement)} in qualifying funds and {next.referralRequirement} direct referrals to activate the {formatMultiplier(next.rateMultiplier)} rate. Estimated base yield: ${next.rateMultiplier.toFixed(2)} per 24 hours.
+            Reach ${money.format(next.depositRequirement)} in qualifying funds to start earning ${next.dailyReward.toFixed(2)} per day.
           </p>
         ) : progress ? (
           <p className="mt-1.5 text-sm leading-5 text-white/65">
-            Diamond has the highest rate: 2.5x. Your estimated base $1.00 daily yield scales to $2.50 per 24 hours.
+            Royal has the highest daily mining reward: $2.00.
           </p>
         ) : (
           <p className="mt-1.5 text-sm text-white/45">Your next tier benefit appears with your confirmed deposit total.</p>
@@ -164,13 +152,6 @@ export function MiningTierCard({
   );
 }
 
-function formatMultiplier(multiplier: number): string {
-  return `${multiplier.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}x`;
-}
-
 function formatRequirements(tier: MiningProgressTier): string {
-  const referralRequirement = tier.referralRequirement > 0
-    ? ` + ${tier.referralRequirement} Ref`
-    : "";
-  return `Req: $${money.format(tier.depositRequirement)}${referralRequirement}`;
+  return `Req: $${money.format(tier.depositRequirement)}`;
 }

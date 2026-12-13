@@ -10,10 +10,9 @@ export type MiningTier = {
 };
 
 export type MiningProgressTier = {
-  name: "Starter" | "Bronze" | "Silver" | "Gold" | "Diamond";
+  name: "Starter · $50" | "Starter · $100" | "Silver · $200" | "Gold · $300" | "Royal · $500";
   depositRequirement: number;
-  referralRequirement: number;
-  rateMultiplier: number;
+  dailyReward: number;
   isUnlocked: boolean;
 };
 
@@ -25,23 +24,20 @@ export type MiningTierProgress = {
   availableBalance: number;
   balanceFundedPackageBalance: number;
   qualifyingFunds: number;
-  directReferralCount: number;
   remainingDeposit: number;
-  remainingReferrals: number;
   progressPercent: number;
 };
 
 export const MINING_PROGRESS_TIERS: readonly MiningProgressTier[] = [
-  { name: "Starter", depositRequirement: 50, referralRequirement: 0, rateMultiplier: 1, isUnlocked: false },
-  { name: "Bronze", depositRequirement: 100, referralRequirement: 3, rateMultiplier: 1.25, isUnlocked: false },
-  { name: "Silver", depositRequirement: 300, referralRequirement: 5, rateMultiplier: 1.5, isUnlocked: false },
-  { name: "Gold", depositRequirement: 500, referralRequirement: 10, rateMultiplier: 2, isUnlocked: false },
-  { name: "Diamond", depositRequirement: 1000, referralRequirement: 20, rateMultiplier: 2.5, isUnlocked: false },
+  { name: "Starter · $50", depositRequirement: 50, dailyReward: 0.6, isUnlocked: false },
+  { name: "Starter · $100", depositRequirement: 100, dailyReward: 1, isUnlocked: false },
+  { name: "Silver · $200", depositRequirement: 200, dailyReward: 1.25, isUnlocked: false },
+  { name: "Gold · $300", depositRequirement: 300, dailyReward: 1.5, isUnlocked: false },
+  { name: "Royal · $500", depositRequirement: 500, dailyReward: 2, isUnlocked: false },
 ];
 
 export function getMiningTierProgress(
   totalDeposited: number,
-  directReferralCount: number,
   availableBalance = 0,
   balanceFundedPackageBalance = 0,
 ): MiningTierProgress {
@@ -54,27 +50,16 @@ export function getMiningTierProgress(
   if (!Number.isFinite(balanceFundedPackageBalance) || balanceFundedPackageBalance < 0) {
     throw new Error("Balance-funded package amount is invalid.");
   }
-  if (!Number.isInteger(directReferralCount) || directReferralCount < 0) {
-    throw new Error("Direct referral count is invalid.");
-  }
 
   const qualifyingFunds = Math.max(totalDeposited, availableBalance + balanceFundedPackageBalance);
   const tiers = MINING_PROGRESS_TIERS.map((tier) => ({
     ...tier,
-    isUnlocked: qualifyingFunds >= tier.depositRequirement
-      && directReferralCount >= tier.referralRequirement,
+    isUnlocked: qualifyingFunds >= tier.depositRequirement,
   }));
   const currentTier = [...tiers].reverse().find((tier) => tier.isUnlocked) ?? null;
   const nextTier = tiers.find((tier) => !tier.isUnlocked) ?? null;
 
-  const depositProgress = nextTier
-    ? Math.min(1, qualifyingFunds / nextTier.depositRequirement)
-    : 1;
-  const referralProgress = nextTier
-    ? nextTier.referralRequirement === 0
-      ? 1
-      : Math.min(1, directReferralCount / nextTier.referralRequirement)
-    : 1;
+  const depositProgress = nextTier ? Math.min(1, qualifyingFunds / nextTier.depositRequirement) : 1;
 
   return {
     tiers,
@@ -84,10 +69,8 @@ export function getMiningTierProgress(
     availableBalance,
     balanceFundedPackageBalance,
     qualifyingFunds,
-    directReferralCount,
     remainingDeposit: nextTier ? Math.max(0, nextTier.depositRequirement - qualifyingFunds) : 0,
-    remainingReferrals: nextTier ? Math.max(0, nextTier.referralRequirement - directReferralCount) : 0,
-    progressPercent: Math.min(depositProgress, referralProgress) * 100,
+    progressPercent: depositProgress * 100,
   };
 }
 

@@ -161,7 +161,7 @@ export function MiningPanel() {
         setStatus(result.data);
         setRemainingSeconds(result.data.remainingSeconds);
         setNotice(
-          `Mining started at ${result.data.miningSessionMultiplier.toFixed(2)}x. Your estimated reward will accrue gradually over the next 24 hours.`,
+          `Mining started at $${result.data.miningSessionDailyReward.toFixed(2)} per day. Your reward will accrue gradually over the next 24 hours.`,
         );
       } else {
         setStatus(result.data);
@@ -180,8 +180,7 @@ export function MiningPanel() {
   const coolingDown = status?.status === "cooldown";
   const canClaim = status?.status === "ready" || status?.status === "claimed";
   const elapsedSeconds = Math.max(0, Math.min(86_400, 86_400 - remainingSeconds));
-  const sessionMultiplier = status?.miningSessionMultiplier ?? 1;
-  const dailySessionYield = sessionMultiplier;
+  const dailySessionYield = status?.miningSessionDailyReward ?? 0.6;
   const accruedTarget = mining
     ? Math.floor((elapsedSeconds / 86_400) * dailySessionYield * 1_000_000) / 1_000_000
     : 0;
@@ -212,7 +211,7 @@ export function MiningPanel() {
           </span>
           <div>
             <h2 className="text-lg font-semibold text-white">Daily Bitcoin Mining</h2>
-            <p className="mt-1 text-xs text-white/45">Earn a base $1.00 USDT reward, increased by your unlocked tier rate.</p>
+            <p className="mt-1 text-xs text-white/45">Earn up to $2.00 USDT per day based on your qualifying package amount.</p>
           </div>
         </div>
 
@@ -252,7 +251,7 @@ export function MiningPanel() {
         <div className="mt-4 rounded-xl border border-[#a3ff12]/15 bg-[#a3ff12]/[0.045] px-4 py-3">
           <p className="text-sm font-medium text-white">A simple way to earn daily</p>
           <p className="mt-1 text-xs leading-5 text-white/55">
-            Mining eligibility uses confirmed deposits, available balance, or principal in a wallet-funded package. Activation does not start mining; tap <span className="font-semibold text-[#c8ff80]">Start Daily Mining</span> to begin a manual 24-hour session. Higher tiers also need their required direct referrals.
+            Mining eligibility uses confirmed deposits, available balance, or principal in a wallet-funded package. Activation does not start mining; tap <span className="font-semibold text-[#c8ff80]">Start Daily Mining</span> to begin a manual 24-hour session. Mining tiers no longer require referrals.
           </p>
         </div>
         <MiningTierCard progress={tierProgress} error={tierProgressError} />
@@ -278,7 +277,7 @@ export function MiningPanel() {
               Session ends in {formatCountdown(remainingSeconds)}
             </p>
             <p className="mt-1 text-xs text-white/50">
-              Session rate: {sessionMultiplier.toFixed(2)}x · fixed for this 24-hour session
+              Daily reward: ${dailySessionYield.toFixed(2)} · fixed for this 24-hour session
             </p>
             <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
               <div

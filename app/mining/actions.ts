@@ -15,7 +15,7 @@ export type MiningStatus = {
   availableBalance: number;
   totalMinedEarnings: number;
   miningSessionCredited: number;
-  miningSessionMultiplier: number;
+  miningSessionDailyReward: number;
   lastMinedAt: string | null;
   nextClaimAt: string | null;
   remainingSeconds: number;
@@ -80,7 +80,7 @@ function parseMiningStatus(
     availableBalance,
     totalMinedEarnings: result.total_mined_earnings,
     miningSessionCredited: result.mining_session_credited,
-    miningSessionMultiplier: typeof result.mining_session_multiplier === "number"
+    miningSessionDailyReward: typeof result.mining_session_multiplier === "number"
       ? result.mining_session_multiplier
       : 1,
     lastMinedAt: result.last_mined_at,
@@ -178,7 +178,6 @@ export async function getMiningTierProgressAction(): Promise<MiningTierProgressA
       ok: true,
       data: getMiningTierProgress(
         Number(data.total_deposited),
-        Number(data.direct_referral_count),
         Number(data.available_balance),
         Number(data.balance_funded_package_total),
       ),
@@ -194,7 +193,6 @@ function isMiningTierProgressData(value: unknown): value is {
   total_deposited: number | string;
   available_balance: number | string;
   balance_funded_package_total: number | string;
-  direct_referral_count: number | string;
 } {
   if (typeof value !== "object" || value === null) return false;
   const result = value as Record<string, unknown>;
@@ -204,10 +202,7 @@ function isMiningTierProgressData(value: unknown): value is {
     && Number.isFinite(Number(result.available_balance))
     && (typeof result.balance_funded_package_total === "number" || typeof result.balance_funded_package_total === "string")
     && Number.isFinite(Number(result.balance_funded_package_total))
-    && Number(result.balance_funded_package_total) >= 0
-    && (typeof result.direct_referral_count === "number" || typeof result.direct_referral_count === "string")
-    && Number.isInteger(Number(result.direct_referral_count))
-    && Number(result.direct_referral_count) >= 0;
+    && Number(result.balance_funded_package_total) >= 0;
 }
 
 export async function getMiningStatusAction(): Promise<MiningActionResult> {

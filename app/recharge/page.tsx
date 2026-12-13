@@ -7,7 +7,10 @@ import { getMiningTierProgressAction } from "@/app/mining/actions";
 import { purchasePackageWithBalanceAction } from "@/app/packages/actions";
 import { ACCOUNT_UPDATED_EVENT } from "@/lib/supabase/account-events";
 import { PACKAGE_BONUS_RULES } from "@/lib/reward-rules";
-import type { MiningTierProgress } from "@/lib/supabase/tier-logic";
+import {
+  MINING_PROGRESS_TIERS,
+  type MiningTierProgress,
+} from "@/lib/supabase/tier-logic";
 
 const packages = [
   { id: "55555555-5555-4555-8555-555555555555", amount: 50 },
@@ -41,6 +44,9 @@ export default function RechargePage() {
   const purchaseRequestId = useRef<string | null>(null);
   const wallet = walletAddresses[chain];
   const selectedPackage = packages.find((item) => item.amount === Number(amount));
+  const selectedMiningTier = selectedPackage
+    ? [...MINING_PROGRESS_TIERS].reverse().find((tier) => selectedPackage.amount >= tier.depositRequirement)
+    : undefined;
   const selectedBonuses = selectedPackage
     ? PACKAGE_BONUS_RULES.find((rule) => rule.packageAmount === selectedPackage.amount)
     : undefined;
@@ -307,11 +313,11 @@ export default function RechargePage() {
                     </p>
                     <p className="mt-3 text-sm text-white/75">
                       {tierProgress.currentTier
-                        ? `Current mining estimate: $${tierProgress.currentTier.rateMultiplier.toFixed(2)} per active 24-hour session (${tierProgress.currentTier.name}, ${tierProgress.currentTier.rateMultiplier}x).`
-                        : "Estimated Starter rate after activation: $1.00 per active 24-hour session."}
+                        ? `Current mining estimate: $${tierProgress.currentTier.dailyReward.toFixed(2)} per day (${tierProgress.currentTier.name}).`
+                        : `Estimated mining reward after activation: $${(selectedMiningTier?.dailyReward ?? 0.6).toFixed(2)} per day.`}
                     </p>
                     <p className="mt-1 text-[11px] leading-4 text-white/45">
-                      This package does not increase your rate by itself. Mining must be started manually; actual accrual depends on your unlocked tier and active session. Package activation and eligible direct-referrer bonuses are included.
+                      Mining must be started manually. Rewards depend on your qualifying funds and active session. Package activation and eligible direct-referrer bonuses are included.
                     </p>
                     <button
                       type="button"
