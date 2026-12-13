@@ -205,6 +205,7 @@ export default function RechargePage() {
     if (purchaseBusy || !selectedPackage) return;
     purchaseRequestId.current ??= crypto.randomUUID();
     const requestId = purchaseRequestId.current;
+    const availableBalanceBeforePurchase = tierProgress?.availableBalance;
     setMessage("");
     setIsError(false);
     setPurchaseBusy(true);
@@ -224,7 +225,9 @@ export default function RechargePage() {
       purchaseRequestId.current = null;
       setPurchaseComplete(true);
       setMessage(
-        `Package activated for $${result.amount.toFixed(2)}. Remaining available balance: $${result.balanceAfter.toFixed(2)}. Mining does not start automatically.`,
+        availableBalanceBeforePurchase === undefined
+          ? `Package payment of $${result.amount.toFixed(2)} was consumed. Available balance after purchase: $${result.balanceAfter.toFixed(2)}. Mining does not start automatically.`
+          : `Package payment of $${result.amount.toFixed(2)} deducted: available balance $${availableBalanceBeforePurchase.toFixed(2)} → $${result.balanceAfter.toFixed(2)}. Package payment is consumed and non-refundable. Mining does not start automatically.`,
       );
     } catch (error) {
       console.error("Could not activate package with available balance:", error);
@@ -299,6 +302,9 @@ export default function RechargePage() {
                     <p className="mt-1 text-xs text-white/55">
                       Available balance: ${tierProgress?.availableBalance.toFixed(2) ?? "—"}
                     </p>
+                    <p className="mt-1 text-xs text-white/55">
+                      Package payment consumed: ${selectedPackage.amount.toFixed(2)} · non-refundable and not withdrawable
+                    </p>
                     <Link href="/packages" className="mt-4 block text-center text-xs text-white/60 underline underline-offset-4">
                       Back to packages
                     </Link>
@@ -318,6 +324,9 @@ export default function RechargePage() {
                     </p>
                     <p className="mt-1 text-[11px] leading-4 text-white/45">
                       Mining must be started manually. Rewards depend on your qualifying funds and active session. Package activation and eligible direct-referrer bonuses are included.
+                    </p>
+                    <p className="mt-2 text-[11px] leading-4 text-amber-100/70">
+                      Activating deducts ${selectedPackage.amount.toFixed(2)} from available balance. The package payment is consumed, non-refundable, and not withdrawable; only eligible mining and bonus earnings are credited to available balance.
                     </p>
                     <button
                       type="button"
@@ -395,7 +404,7 @@ export default function RechargePage() {
                   <span className="text-white/70">$50, $100, $200, $300, or $500 USDT</span>.
                 </p>
                 <p className="mt-2 text-xs leading-5 text-white/45">
-                  This is a package payment, not a general wallet top-up. Confirmed principal is tracked as package investment, not added to your available balance.
+                  This is a one-time package payment, not a general wallet top-up. After activation it is consumed, non-refundable, and not withdrawable. Only eligible bonus and mining rewards are credited to your available balance.
                 </p>
                 {message && (
                   <p

@@ -77,7 +77,7 @@ export default async function PackagesPage() {
               <p className="mt-2 text-3xl font-semibold">
                 ${item.amount}<span className="ml-2 text-sm font-normal text-white/50">USDT</span>
               </p>
-              <p className="mt-3 text-sm text-white/50">Fixed one-time package</p>
+              <p className="mt-3 text-sm text-white/50">One-time package activation</p>
               <p className="mt-3 text-sm font-medium text-[#a3ff12]">
                 {bonuses
                   ? `+$${bonuses.activationBonus} bonus • +$${bonuses.referrerBonus} referrer`
@@ -91,6 +91,9 @@ export default async function PackagesPage() {
               <p className="mt-6 flex items-center gap-2 text-xs text-white/60">
                 <Check size={15} className="text-[#a3ff12]" />
                 Yield parameters configured by the platform
+              </p>
+              <p className="mt-3 text-xs leading-5 text-amber-100/65">
+                Package payment is consumed on activation and is non-refundable and not withdrawable. Only eligible bonuses and mining rewards are credited separately.
               </p>
               <Link
                 href={`/recharge?package=${item.id}`}

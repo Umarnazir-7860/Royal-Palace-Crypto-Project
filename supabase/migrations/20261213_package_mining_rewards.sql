@@ -15,6 +15,16 @@ alter table public.profiles
   add constraint profiles_mining_session_multiplier_check
     check (mining_session_multiplier >= 0.6 and mining_session_multiplier <= 2.5);
 
+alter table public.profiles
+  add column if not exists mining_session_rate_changed_at timestamptz,
+  add column if not exists mining_session_rate_base_credited numeric(20, 6) not null default 0
+    check (mining_session_rate_base_credited >= 0);
+
+update public.profiles
+set mining_session_rate_changed_at = last_mined_at
+where last_mined_at is not null
+  and mining_session_rate_changed_at is null;
+
 create or replace function public.settle_daily_mining_accrual(
   p_user_id uuid,
   p_settled_at timestamptz default clock_timestamp()
@@ -29,6 +39,10 @@ declare
   accrued_total numeric(20, 6);
   accrual_delta numeric(20, 6);
   reward_transaction_id uuid;
+  session_ends_at timestamptz;
+  rate_segment_starts_at timestamptz;
+  rate_segment_base numeric(20, 6);
+  rate_segment_progress numeric;
 begin
   if auth.uid() is null or (
     auth.uid() <> p_user_id
@@ -54,16 +68,34 @@ begin
     return;
   end if;
 
-  accrued_total := least(
-    user_profile.mining_session_multiplier,
-    floor(
+  session_ends_at := user_profile.last_mined_at + interval '24 hours';
+  rate_segment_starts_at := coalesce(
+    user_profile.mining_session_rate_changed_at,
+    user_profile.last_mined_at
+  );
+  rate_segment_base := user_profile.mining_session_rate_base_credited;
+  rate_segment_progress := case
+    when rate_segment_starts_at >= session_ends_at then 1
+    else least(
+      1::numeric,
       greatest(
         0::numeric,
         extract(epoch from (
-          least(p_settled_at, user_profile.last_mined_at + interval '24 hours')
-          - user_profile.last_mined_at
+          least(p_settled_at, session_ends_at) - rate_segment_starts_at
         ))
-      ) / 86400 * user_profile.mining_session_multiplier * 1000000
+      ) / extract(epoch from (session_ends_at - rate_segment_starts_at))
+    )
+  end;
+  accrued_total := least(
+    user_profile.mining_session_multiplier,
+    floor(
+      (
+        rate_segment_base
+        + greatest(
+          0::numeric,
+          user_profile.mining_session_multiplier - rate_segment_base
+        ) * rate_segment_progress
+      ) * 1000000
     ) / 1000000
   );
   accrual_delta := greatest(0, accrued_total - user_profile.mining_session_credited);
@@ -154,6 +186,85 @@ begin
 end;
 $$;
 
+create or replace function public.sync_active_mining_session_multiplier(p_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  user_profile public.profiles%rowtype;
+  selected_multiplier numeric(10, 4);
+  sync_time timestamptz := clock_timestamp();
+  session_ends_at timestamptz;
+  rate_segment_starts_at timestamptz;
+  rate_segment_base numeric(20, 6);
+  rate_segment_progress numeric;
+  expected_accrual numeric(20, 6);
+begin
+  if auth.uid() is null or auth.uid() <> p_user_id then
+    raise exception 'Authentication required';
+  end if;
+
+  select * into user_profile
+  from public.profiles
+  where id = p_user_id
+  for update;
+  if not found then
+    raise exception 'Profile does not exist';
+  end if;
+
+  if user_profile.last_mined_at is null
+    or user_profile.last_mined_at <= clock_timestamp() - interval '24 hours' then
+    return;
+  end if;
+
+  selected_multiplier := public.get_current_mining_multiplier(p_user_id);
+  session_ends_at := user_profile.last_mined_at + interval '24 hours';
+  rate_segment_starts_at := coalesce(
+    user_profile.mining_session_rate_changed_at,
+    user_profile.last_mined_at
+  );
+  rate_segment_base := user_profile.mining_session_rate_base_credited;
+  rate_segment_progress := case
+    when rate_segment_starts_at >= session_ends_at then 1
+    else least(
+      1::numeric,
+      greatest(
+        0::numeric,
+        extract(epoch from (least(sync_time, session_ends_at) - rate_segment_starts_at))
+      ) / extract(epoch from (session_ends_at - rate_segment_starts_at))
+    )
+  end;
+  expected_accrual := least(
+    user_profile.mining_session_multiplier,
+    floor(
+      (
+        rate_segment_base
+        + greatest(
+          0::numeric,
+          user_profile.mining_session_multiplier - rate_segment_base
+        ) * rate_segment_progress
+      ) * 1000000
+    ) / 1000000
+  );
+
+  if selected_multiplier >= 0.6
+    and user_profile.mining_session_credited <= selected_multiplier
+    and (
+      selected_multiplier <> user_profile.mining_session_multiplier
+      or user_profile.mining_session_credited > expected_accrual
+    ) then
+    update public.profiles
+    set mining_session_multiplier = selected_multiplier,
+        mining_session_rate_changed_at = sync_time,
+        mining_session_rate_base_credited = user_profile.mining_session_credited,
+        updated_at = sync_time
+    where id = p_user_id;
+  end if;
+end;
+$$;
+
 create or replace function public.get_daily_mining_status()
 returns jsonb
 language plpgsql
@@ -179,6 +290,7 @@ begin
   end if;
 
   perform public.settle_daily_mining_accrual(current_user_id, status_checked_at);
+  perform public.sync_active_mining_session_multiplier(current_user_id);
 
   select * into user_profile
   from public.profiles
@@ -204,6 +316,8 @@ begin
     'total_mined_earnings', user_profile.total_mined_earnings,
     'mining_session_credited', user_profile.mining_session_credited,
     'mining_session_multiplier', user_profile.mining_session_multiplier,
+    'mining_session_rate_changed_at', user_profile.mining_session_rate_changed_at,
+    'mining_session_rate_base_credited', user_profile.mining_session_rate_base_credited,
     'last_mined_at', user_profile.last_mined_at,
     'next_claim_at', next_mining_at,
     'remaining_seconds', case
@@ -243,6 +357,7 @@ begin
   if user_profile.last_mined_at is not null
     and user_profile.last_mined_at > claim_time - interval '24 hours' then
     perform public.settle_daily_mining_accrual(current_user_id, claim_time);
+    perform public.sync_active_mining_session_multiplier(current_user_id);
     select * into user_profile
     from public.profiles
     where id = current_user_id;
@@ -259,6 +374,8 @@ begin
       'total_mined_earnings', user_profile.total_mined_earnings,
       'mining_session_credited', user_profile.mining_session_credited,
       'mining_session_multiplier', user_profile.mining_session_multiplier,
+      'mining_session_rate_changed_at', user_profile.mining_session_rate_changed_at,
+      'mining_session_rate_base_credited', user_profile.mining_session_rate_base_credited,
       'last_mined_at', user_profile.last_mined_at,
       'next_claim_at', next_mining_at,
       'remaining_seconds', greatest(0, ceil(extract(epoch from (next_mining_at - claim_time)))::integer)
@@ -287,6 +404,8 @@ begin
       'total_mined_earnings', user_profile.total_mined_earnings,
       'mining_session_credited', user_profile.mining_session_credited,
       'mining_session_multiplier', user_profile.mining_session_multiplier,
+      'mining_session_rate_changed_at', user_profile.mining_session_rate_changed_at,
+      'mining_session_rate_base_credited', user_profile.mining_session_rate_base_credited,
       'last_mined_at', user_profile.last_mined_at,
       'next_claim_at', user_profile.last_mined_at + interval '24 hours',
       'remaining_seconds', 0
@@ -297,6 +416,8 @@ begin
   set last_mined_at = claim_time,
       mining_session_credited = 0,
       mining_session_multiplier = selected_multiplier,
+      mining_session_rate_changed_at = claim_time,
+      mining_session_rate_base_credited = 0,
       updated_at = claim_time
   where id = current_user_id
   returning * into user_profile;
@@ -308,6 +429,8 @@ begin
     'total_mined_earnings', user_profile.total_mined_earnings,
     'mining_session_credited', user_profile.mining_session_credited,
     'mining_session_multiplier', user_profile.mining_session_multiplier,
+    'mining_session_rate_changed_at', user_profile.mining_session_rate_changed_at,
+    'mining_session_rate_base_credited', user_profile.mining_session_rate_base_credited,
     'last_mined_at', user_profile.last_mined_at,
     'next_claim_at', claim_time + interval '24 hours',
     'remaining_seconds', 86400
@@ -316,6 +439,7 @@ end;
 $$;
 
 revoke all on function public.settle_daily_mining_accrual(uuid, timestamptz) from public, anon, authenticated;
+revoke all on function public.sync_active_mining_session_multiplier(uuid) from public, anon, authenticated;
 revoke all on function public.get_daily_mining_status() from public, anon;
 grant execute on function public.get_daily_mining_status() to authenticated;
 revoke all on function public.claim_daily_mining_reward() from public, anon;

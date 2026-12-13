@@ -20,15 +20,38 @@ function formatCountdown(totalSeconds: number) {
   return `${String(hours).padStart(2, "0")}h ${String(minutes).padStart(2, "0")}m ${String(seconds).padStart(2, "0")}s`;
 }
 
+type SessionElapsedAnchor = {
+  elapsedSeconds: number;
+  capturedAt: number;
+};
+
 export function MiningPanel() {
   const [status, setStatus] = useState<MiningStatus | null>(null);
   const [tierProgress, setTierProgress] = useState<MiningTierProgress | null>(null);
   const [tierProgressError, setTierProgressError] = useState("");
   const [remainingSeconds, setRemainingSeconds] = useState(0);
+  const [sessionElapsedAnchor, setSessionElapsedAnchor] = useState<SessionElapsedAnchor | null>(null);
+  const [clockNow, setClockNow] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isClaiming, setIsClaiming] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  const applyStatus = useCallback((nextStatus: MiningStatus) => {
+    setStatus(nextStatus);
+    setRemainingSeconds(nextStatus.remainingSeconds);
+
+    if (nextStatus.status === "mining") {
+      const capturedAt = performance.now();
+      setClockNow(capturedAt);
+      setSessionElapsedAnchor({
+        elapsedSeconds: Math.max(0, 86_400 - nextStatus.remainingSeconds),
+        capturedAt,
+      });
+    } else {
+      setSessionElapsedAnchor(null);
+    }
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     const result = await getMiningStatusAction();
@@ -36,10 +59,9 @@ export function MiningPanel() {
       setError(result.error);
       return;
     }
-    setStatus(result.data);
-    setRemainingSeconds(result.data.remainingSeconds);
+    applyStatus(result.data);
     setError("");
-  }, []);
+  }, [applyStatus]);
 
   const refreshTierProgress = useCallback(async () => {
     const result = await getMiningTierProgressAction();
@@ -70,7 +92,7 @@ export function MiningPanel() {
       active = false;
       window.clearInterval(interval);
     };
-  }, [status?.status]);
+  }, [status?.status, applyStatus]);
 
   useEffect(() => {
     let active = true;
@@ -78,8 +100,7 @@ export function MiningPanel() {
       .then(([statusResult, tierResult]) => {
         if (!active) return;
         if (statusResult.ok) {
-          setStatus(statusResult.data);
-          setRemainingSeconds(statusResult.data.remainingSeconds);
+          applyStatus(statusResult.data);
         } else {
           setError(statusResult.error);
         }
@@ -96,7 +117,7 @@ export function MiningPanel() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [applyStatus]);
 
   useEffect(() => {
     const handleAccountUpdate = (event: Event) => {
@@ -127,6 +148,7 @@ export function MiningPanel() {
   useEffect(() => {
     if ((status?.status !== "mining" && status?.status !== "cooldown") || remainingSeconds <= 0) return;
     const timer = window.setInterval(() => {
+      setClockNow(performance.now());
       setRemainingSeconds((seconds) => {
         if (seconds <= 1) {
           if (status.status === "cooldown") {
@@ -158,14 +180,12 @@ export function MiningPanel() {
       }
 
       if (result.data.status === "mining") {
-        setStatus(result.data);
-        setRemainingSeconds(result.data.remainingSeconds);
+        applyStatus(result.data);
         setNotice(
           `Mining started at $${result.data.miningSessionDailyReward.toFixed(2)} per day. Your reward will accrue gradually over the next 24 hours.`,
         );
       } else {
-        setStatus(result.data);
-        setRemainingSeconds(result.data.remainingSeconds);
+        applyStatus(result.data);
       }
       if (result.data.status === "deposit_required") {
         setNotice("Reach $50 in confirmed deposits, available balance, or active wallet-funded packages to unlock Starter mining.");
@@ -179,11 +199,41 @@ export function MiningPanel() {
   const mining = status?.status === "mining";
   const coolingDown = status?.status === "cooldown";
   const canClaim = status?.status === "ready" || status?.status === "claimed";
-  const elapsedSeconds = Math.max(0, Math.min(86_400, 86_400 - remainingSeconds));
+  const elapsedSeconds = Math.max(
+    0,
+    Math.min(
+      86_400,
+      sessionElapsedAnchor
+        ? sessionElapsedAnchor.elapsedSeconds + Math.max(0, (clockNow - sessionElapsedAnchor.capturedAt) / 1000)
+        : 86_400 - remainingSeconds,
+    ),
+  );
   const dailySessionYield = status?.miningSessionDailyReward ?? 0.6;
-  const accruedTarget = mining
-    ? Math.floor((elapsedSeconds / 86_400) * dailySessionYield * 1_000_000) / 1_000_000
+  const sessionStartedAtMs = status?.lastMinedAt ? Date.parse(status.lastMinedAt) : Number.NaN;
+  const rateChangedAtMs = status?.miningSessionRateChangedAt
+    ? Date.parse(status.miningSessionRateChangedAt)
+    : sessionStartedAtMs;
+  const elapsedAtRateChange = Number.isFinite(sessionStartedAtMs) && Number.isFinite(rateChangedAtMs)
+    ? Math.max(0, Math.min(86_400, (rateChangedAtMs - sessionStartedAtMs) / 1000))
     : 0;
+  const rateSegmentDuration = 86_400 - elapsedAtRateChange;
+  const rateSegmentElapsed = Math.max(0, elapsedSeconds - elapsedAtRateChange);
+  const rateSegmentProgress = rateSegmentDuration > 0
+    ? Math.min(1, rateSegmentElapsed / rateSegmentDuration)
+    : 1;
+  const rateSegmentBase = status?.miningSessionRateBaseCredited ?? 0;
+  const accruedTarget = mining
+    ? Math.floor(
+      (
+        rateSegmentBase
+        + Math.max(0, dailySessionYield - rateSegmentBase) * rateSegmentProgress
+      ) * 1_000_000,
+    ) / 1_000_000
+    : 0;
+  const displayedSessionEarnings = Math.max(
+    accruedTarget,
+    status?.miningSessionCredited ?? 0,
+  );
   const uncreditedAccrual = Math.max(0, accruedTarget - (status?.miningSessionCredited ?? 0));
   const displayedAvailableBalance = (status?.availableBalance ?? 0) + uncreditedAccrual;
   const displayedMiningEarnings = (status?.totalMinedEarnings ?? 0) + uncreditedAccrual;
@@ -240,7 +290,7 @@ export function MiningPanel() {
             <p className="mt-1 text-[10px] text-white/35">{mining ? "Includes current session accrual" : "Spendable USDT; excludes package principal"}</p>
           </div>
           <div className="rounded-xl border border-white/[0.07] bg-black/20 p-3">
-            <p className="text-xs text-white/45">Total mining rewards</p>
+            <p className="text-xs text-white/45">Lifetime mining rewards</p>
             <p className="mt-1.5 text-lg font-semibold text-[#a3ff12]">
               {status ? `$${displayedMiningEarnings.toFixed(6)}` : "—"}
             </p>
@@ -277,7 +327,10 @@ export function MiningPanel() {
               Session ends in {formatCountdown(remainingSeconds)}
             </p>
             <p className="mt-1 text-xs text-white/50">
-              Daily reward: ${dailySessionYield.toFixed(2)} · fixed for this 24-hour session
+              Daily reward target: ${dailySessionYield.toFixed(2)} for this 24-hour session
+            </p>
+            <p className="mt-1 text-[10px] leading-4 text-white/40">
+              The session rate follows your current package tier when it can be adjusted without reducing already credited earnings.
             </p>
             <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
               <div
@@ -286,7 +339,7 @@ export function MiningPanel() {
               />
             </div>
             <p className="mt-2 text-xs text-white/45">
-              Earned this session: ${Math.min(dailySessionYield, accruedTarget).toFixed(6)} / ${dailySessionYield.toFixed(2)} USDT
+              Earned this session: ${displayedSessionEarnings.toFixed(6)} / ${dailySessionYield.toFixed(2)} USDT
             </p>
           </div>
         )}

@@ -16,6 +16,8 @@ export type MiningStatus = {
   totalMinedEarnings: number;
   miningSessionCredited: number;
   miningSessionDailyReward: number;
+  miningSessionRateChangedAt: string | null;
+  miningSessionRateBaseCredited: number;
   lastMinedAt: string | null;
   nextClaimAt: string | null;
   remainingSeconds: number;
@@ -31,7 +33,7 @@ export type MiningTierProgressActionResult =
 
 function miningRpcErrorMessage(code: string | undefined, functionName: string) {
   if (code === "PGRST202" || code === "42883") {
-    return `Supabase cannot find ${functionName}. Run db/migrations/20261018_daily_bitcoin_mining.sql in this project's SQL Editor, then retry. If already applied, refresh the Supabase API schema cache.`;
+    return `Supabase cannot find ${functionName}. Apply supabase/migrations/20261213_package_mining_rewards.sql in this project's SQL Editor, then retry. If already applied, refresh the Supabase API schema cache.`;
   }
   return "Could not load mining status. Check the Supabase server log for the database error.";
 }
@@ -50,11 +52,21 @@ function parseMiningStatus(
 
   const result = value as Record<string, unknown>;
   if (
+    !("mining_session_rate_changed_at" in result)
+    || !("mining_session_rate_base_credited" in result)
+  ) {
+    throw new Error(
+      "The Supabase mining migration is outdated. Apply supabase/migrations/20261213_package_mining_rewards.sql, then refresh the API schema cache.",
+    );
+  }
+  if (
     (result.status !== "ready" && result.status !== "mining" && result.status !== "cooldown" && result.status !== "deposit_required" && result.status !== "claimed") ||
     typeof result.total_deposit !== "number" ||
     typeof result.total_mined_earnings !== "number" ||
     typeof result.mining_session_credited !== "number" ||
     (result.mining_session_multiplier !== undefined && typeof result.mining_session_multiplier !== "number") ||
+    (result.mining_session_rate_changed_at !== null && typeof result.mining_session_rate_changed_at !== "string") ||
+    typeof result.mining_session_rate_base_credited !== "number" ||
     (result.last_mined_at !== null && typeof result.last_mined_at !== "string") ||
     (result.next_claim_at !== null && typeof result.next_claim_at !== "string") ||
     typeof result.remaining_seconds !== "number"
@@ -83,6 +95,8 @@ function parseMiningStatus(
     miningSessionDailyReward: typeof result.mining_session_multiplier === "number"
       ? result.mining_session_multiplier
       : 1,
+    miningSessionRateChangedAt: result.mining_session_rate_changed_at,
+    miningSessionRateBaseCredited: result.mining_session_rate_base_credited,
     lastMinedAt: result.last_mined_at,
     nextClaimAt: result.next_claim_at,
     remainingSeconds: result.remaining_seconds,

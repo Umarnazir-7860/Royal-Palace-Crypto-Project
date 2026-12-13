@@ -88,14 +88,18 @@ export default async function DashboardPage() {
   const supabase = await createAuthenticatedSupabaseClient();
   const { data: { user } } = await supabase.auth.getUser();
   let availableBalance: number | null = null;
+  let investedBalance: number | null = null;
 
   if (user) {
     const { data } = await supabase
       .from("profiles")
-      .select("available_balance")
+      .select("available_balance, invested_balance")
       .eq("id", user.id)
       .maybeSingle();
-    if (data) availableBalance = Number(data.available_balance);
+    if (data) {
+      availableBalance = Number(data.available_balance);
+      investedBalance = Number(data.invested_balance);
+    }
   }
 
   return (
@@ -138,7 +142,15 @@ export default async function DashboardPage() {
               ${availableBalance.toFixed(2)}
               <span className="ml-2 text-xs font-medium text-[#a3ff12]">USDT</span>
             </p>
-            <p className="mt-1 text-[10px] text-white/40">Package principal is tracked separately.</p>
+            <p className="mt-2 text-xs text-white/50">
+              Package payments consumed:{" "}
+              <span className="font-medium tabular-nums text-white/75">
+                ${investedBalance !== null && Number.isFinite(investedBalance) ? investedBalance.toFixed(2) : "—"}
+              </span>
+            </p>
+            <p className="mt-1 text-[10px] text-white/40">
+              Non-refundable and not withdrawable; eligible mining and bonus earnings are credited separately.
+            </p>
           </div>
           <Link href="/recharge" aria-label="Add funds" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#a3ff12]/20 bg-[#a3ff12]/[0.08] text-[#a3ff12] transition hover:bg-[#a3ff12]/[0.15]">
             <ArrowDownToLine size={18} />
