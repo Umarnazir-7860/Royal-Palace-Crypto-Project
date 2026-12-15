@@ -323,6 +323,9 @@ export default function RechargePage() {
                     <p className="mt-2 text-[11px] leading-4 text-amber-100/70">
                       Activating deducts ${selectedPackage.amount.toFixed(2)} from available balance. The package payment is consumed, non-refundable, and not withdrawable; only eligible mining and bonus earnings are credited to available balance.
                     </p>
+                    <p className="mt-2 text-[11px] leading-4 text-white/50">
+                      Package upgrades apply to the next mining session. The current 24-hour mining session keeps its existing reward.
+                    </p>
                     <button
                       type="button"
                       onClick={() => void activateWithBalance()}

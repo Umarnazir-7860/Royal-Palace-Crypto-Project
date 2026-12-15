@@ -95,6 +95,9 @@ export default async function PackagesPage() {
               <p className="mt-3 text-xs leading-5 text-amber-100/65">
                 Package payment is consumed on activation and is non-refundable and not withdrawable. Only eligible bonuses and mining rewards are credited separately.
               </p>
+              <p className="mt-2 text-xs leading-5 text-white/45">
+                If upgraded during an active mining session, the new package reward starts after the current 24-hour session completes.
+              </p>
               <Link
                 href={`/recharge?package=${item.id}`}
                 className="mt-7 rounded-xl bg-[#a3ff12] px-4 py-3 text-center text-sm font-semibold !text-black hover:bg-[#bcff58]"
