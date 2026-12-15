@@ -10,7 +10,7 @@ export type MiningTier = {
 };
 
 export type MiningProgressTier = {
-  name: "Starter · $50" | "Starter · $100" | "Silver · $200" | "Gold · $300" | "Royal · $500";
+  name: "Starter · $50" | "Starter · $100" | "Silver · $200" | "Gold · $300" | "Pro · $400" | "Royal · $500";
   depositRequirement: number;
   dailyReward: number;
   isUnlocked: boolean;
@@ -31,9 +31,10 @@ export type MiningTierProgress = {
 export const MINING_PROGRESS_TIERS: readonly MiningProgressTier[] = [
   { name: "Starter · $50", depositRequirement: 50, dailyReward: 0.6, isUnlocked: false },
   { name: "Starter · $100", depositRequirement: 100, dailyReward: 1, isUnlocked: false },
-  { name: "Silver · $200", depositRequirement: 200, dailyReward: 1.25, isUnlocked: false },
-  { name: "Gold · $300", depositRequirement: 300, dailyReward: 1.5, isUnlocked: false },
-  { name: "Royal · $500", depositRequirement: 500, dailyReward: 2, isUnlocked: false },
+  { name: "Silver · $200", depositRequirement: 200, dailyReward: 2, isUnlocked: false },
+  { name: "Gold · $300", depositRequirement: 300, dailyReward: 3, isUnlocked: false },
+  { name: "Pro · $400", depositRequirement: 400, dailyReward: 4, isUnlocked: false },
+  { name: "Royal · $500", depositRequirement: 500, dailyReward: 5, isUnlocked: false },
 ];
 
 export function getMiningTierProgress(

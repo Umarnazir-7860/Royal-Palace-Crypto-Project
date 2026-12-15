@@ -3,9 +3,9 @@ begin;
 update public.packages
 set activation_reward_usd = case amount_usd
   when 50 then 0
-  when 100 then 5
-  when 200 then 5
-  when 300 then 5
+  when 100 then 1
+  when 200 then 2
+  when 300 then 3
   when 500 then 5
 end
 where amount_usd in (50, 100, 200, 300, 500);
@@ -13,7 +13,7 @@ where amount_usd in (50, 100, 200, 300, 500);
 alter table public.profiles
   drop constraint if exists profiles_mining_session_multiplier_check,
   add constraint profiles_mining_session_multiplier_check
-    check (mining_session_multiplier >= 0.6 and mining_session_multiplier <= 2.5);
+      check (mining_session_multiplier >= 0.6 and mining_session_multiplier <= 5.0);
 
 alter table public.profiles
   add column if not exists mining_session_rate_changed_at timestamptz,
@@ -176,9 +176,10 @@ begin
   );
 
   return case
-    when qualifying_funds >= 500 then 2.0
-    when qualifying_funds >= 300 then 1.5
-    when qualifying_funds >= 200 then 1.25
+    when qualifying_funds >= 500 then 5.0
+    when qualifying_funds >= 400 then 4.0
+    when qualifying_funds >= 300 then 3.0
+    when qualifying_funds >= 200 then 2.0
     when qualifying_funds >= 100 then 1.0
     when qualifying_funds >= 50 then 0.6
     else 0

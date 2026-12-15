@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createAuthenticatedSupabaseClient, createSupabaseAdminClient } from "@/lib/supabase/server";
 import { sendTransactionalEmail } from "@/lib/email";
@@ -11,14 +11,6 @@ type PackageRow = { id: string; amount_usd: string | number };
 type VerifiedTransfer = { sender: string; recipient: string; token: string; amount: bigint; decimals: number };
 
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
-const RECEIPT_BUCKET = "deposit-receipts";
-const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
-const RECEIPT_TYPES = new Map([
-  ["image/png", "png"],
-  ["image/jpeg", "jpg"],
-  ["image/webp", "webp"],
-]);
-
 export async function POST(request: Request) {
   const supabase = await createAuthenticatedSupabaseClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -27,7 +19,6 @@ export async function POST(request: Request) {
   }
 
   let body: unknown;
-  let receipt: File | null = null;
   try {
     if (request.headers.get("content-type")?.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -37,8 +28,6 @@ export async function POST(request: Request) {
         txid: formData.get("txid"),
         submittedAmount: formData.get("submittedAmount"),
       };
-      const file = formData.get("receipt");
-      if (typeof File !== "undefined" && file instanceof File && file.size > 0) receipt = file;
     } else {
       body = await request.json();
     }
@@ -67,10 +56,6 @@ export async function POST(request: Request) {
       error: "Enter a valid on-chain hash or a 6–64 character exchange reference ID without spaces.",
     }, { status: 400 });
   }
-  if (receipt && (receipt.size > MAX_RECEIPT_BYTES || !RECEIPT_TYPES.has(receipt.type))) {
-    return NextResponse.json({ error: "Receipt must be a PNG, JPG, or WEBP image under 5 MB." }, { status: 400 });
-  }
-
   const admin = createSupabaseAdminClient();
   const { data: packageRow, error: packageError } = await admin
     .from("packages")
@@ -117,25 +102,6 @@ export async function POST(request: Request) {
   }
 
   if (txMode === "offchain") {
-    let receiptPath: string | null = null;
-    if (receipt) {
-      const extension = RECEIPT_TYPES.get(receipt.type);
-      if (!extension) {
-        return NextResponse.json({ error: "Receipt must be a PNG, JPG, or WEBP image." }, { status: 400 });
-      }
-      receiptPath = `${user.id}/${randomUUID()}.${extension}`;
-      const { error: uploadError } = await admin.storage
-        .from(RECEIPT_BUCKET)
-        .upload(receiptPath, Buffer.from(await receipt.arrayBuffer()), {
-          contentType: receipt.type,
-          upsert: false,
-        });
-      if (uploadError) {
-        console.error("Deposit receipt upload failed:", uploadError.message);
-        return NextResponse.json({ error: "Could not store the receipt image. Please retry without it or contact support." }, { status: 500 });
-      }
-    }
-
     const expectedAmount = String(packageRow.amount_usd);
     const { error: insertError } = await admin.from("deposits").insert({
       user_id: user.id,
@@ -147,14 +113,10 @@ export async function POST(request: Request) {
       tx_mode: "offchain",
       expected_amount: expectedAmount,
       submitted_amount: submittedAmount !== null ? String(submittedAmount) : expectedAmount,
-      receipt_path: receiptPath,
+      receipt_path: null,
       verified_at: null,
     });
     if (insertError) {
-      if (receiptPath) {
-        const { error: cleanupError } = await admin.storage.from(RECEIPT_BUCKET).remove([receiptPath]);
-        if (cleanupError) console.error("Could not remove orphaned deposit receipt:", cleanupError.message);
-      }
       if (insertError.code === "23505") {
         return NextResponse.json({ error: "This transaction or reference ID has already been submitted." }, { status: 409 });
       }

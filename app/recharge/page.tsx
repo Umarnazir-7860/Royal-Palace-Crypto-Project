@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, ArrowLeft, Check, Copy, FileImage, LoaderCircle } from "lucide-react";
+import { AlertCircle, ArrowLeft, Check, Copy, LoaderCircle } from "lucide-react";
 import { getMiningTierProgressAction } from "@/app/mining/actions";
 import { purchasePackageWithBalanceAction } from "@/app/packages/actions";
 import { ACCOUNT_UPDATED_EVENT } from "@/lib/supabase/account-events";
@@ -28,8 +28,6 @@ export default function RechargePage() {
   const [amount, setAmount] = useState("100");
   const [submittedAmount, setSubmittedAmount] = useState("100");
   const [txHash, setTxHash] = useState("");
-  const [proofName, setProofName] = useState("");
-  const [proofFile, setProofFile] = useState<File | null>(null);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -182,7 +180,6 @@ export default function RechargePage() {
       formData.set("packageId", selectedPackage.id);
       formData.set("txid", txHash.trim());
       formData.set("submittedAmount", submittedAmount);
-      if (proofFile) formData.set("receipt", proofFile);
       const response = await fetch("/api/verify-deposit", {
         method: "POST",
         body: formData,
@@ -191,8 +188,6 @@ export default function RechargePage() {
       if (!response.ok) throw new Error(result.error ?? "Deposit verification failed.");
       setMessage(result.message ?? "Deposit verified and package activated.");
       setTxHash("");
-      setProofName("");
-      setProofFile(null);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Deposit verification failed.");
       setIsError(true);
@@ -270,7 +265,7 @@ export default function RechargePage() {
                 }`}
               >
                 <span className="mr-1.5">{number === 1 ? "01" : "02"}</span>
-                {number === 1 ? "Amount" : "Payment & proof"}
+                {number === 1 ? "Amount" : "Payment"}
               </li>
             ))}
           </ol>
@@ -469,27 +464,6 @@ export default function RechargePage() {
                 <p className="mt-1">Start a daily mining session separately from the Mining page.</p>
               </div>
             </div>
-
-            <label htmlFor="proof" className="mt-5 block text-sm text-white/80">Payment receipt screenshot <span className="text-white/40">(optional)</span></label>
-            <label htmlFor="proof" className="mt-3 flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-white/20 bg-[#202228]/60 px-4 py-3 transition hover:border-[#a3ff12]/40">
-              <FileImage size={18} className="shrink-0 text-[#a3ff12]" />
-              <span className="min-w-0 flex-1 truncate text-xs text-white/60">{proofName || "Choose an image (PNG, JPG, WEBP)"}</span>
-              <span className="text-xs text-[#a3ff12]">Browse</span>
-              <input
-                id="proof"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="sr-only"
-                onChange={(event) => {
-                  const file = event.target.files?.[0] ?? null;
-                  setProofFile(file);
-                  setProofName(file?.name ?? "");
-                }}
-              />
-            </label>
-            <p className="mt-1.5 text-[11px] leading-4 text-white/40">
-              Optional. For exchange reference IDs, this image is stored privately for admin review. On-chain transfers are checked directly on the selected network.
-            </p>
 
             <label htmlFor="submittedAmount" className="mt-5 block text-sm text-white/80">Actual USDT amount sent</label>
             <div className="mt-3 flex h-12 items-center rounded-xl border border-white/20 bg-[#202228] px-4 transition focus-within:border-[#a3ff12]/70">

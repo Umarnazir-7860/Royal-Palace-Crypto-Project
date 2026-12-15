@@ -46,7 +46,7 @@ export function MiningTierCard({
         )}
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {(progress?.tiers ?? MINING_PROGRESS_TIERS).map((tier) => {
           const isCurrent = current?.name === tier.name;
           const isUnlocked = tier.isUnlocked;
@@ -142,7 +142,7 @@ export function MiningTierCard({
           </p>
         ) : progress ? (
           <p className="mt-1.5 text-sm leading-5 text-white/65">
-            Royal has the highest daily mining reward: $2.00.
+            Royal has the highest daily mining reward: $5.00.
           </p>
         ) : (
           <p className="mt-1.5 text-sm text-white/45">Your next tier benefit appears with your confirmed deposit total.</p>

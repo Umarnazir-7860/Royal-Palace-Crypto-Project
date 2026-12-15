@@ -261,7 +261,7 @@ export function MiningPanel() {
           </span>
           <div>
             <h2 className="text-lg font-semibold text-white">Daily Bitcoin Mining</h2>
-            <p className="mt-1 text-xs text-white/45">Earn up to $2.00 USDT per day based on your qualifying package amount.</p>
+            <p className="mt-1 text-xs text-white/45">Earn up to $5.00 USDT per day based on your qualifying package amount.</p>
           </div>
         </div>
 

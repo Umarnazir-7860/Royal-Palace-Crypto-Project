@@ -33,8 +33,8 @@ const sections = [
       <p>
         The account activation bonus and direct referrer bonus are credited only when the package
         is activated from a confirmed payment. Pending, rejected, reversed, duplicate, or
-        unverified transactions do not qualify. The account receives $5 on $100, $200, $300, and
-        $500 packages; the $50 package has no activation bonus. The direct referrer receives the
+        unverified transactions do not qualify. The account receives $1 on $100, $2 on $200,
+        $3 on $300, and $5 on $500 packages; the $50 package has no activation bonus. The direct referrer receives the
         fixed amount shown above.
       </p>
     ),
