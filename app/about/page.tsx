@@ -37,7 +37,7 @@ const sections = [
     Icon: Gift,
     paragraphs: [
       "An active referral is a distinct person who signed up using a valid referral link and activated at least one eligible package.",
-      "Bonuses are credited only after confirmed package activation. Pending, rejected, reversed, duplicate, or unverified transactions do not qualify. The account receives $1 on $100, $2 on $200, $3 on $300, and $5 on $500 packages; the $50 package has no activation bonus.",
+      "Bonuses are credited only after confirmed package activation. Pending, rejected, reversed, duplicate, or unverified transactions do not qualify. The account receives $5 on $100, $200, $300, and $500 packages; the direct referrer receives $5 on $100, $15 on $200, $20 on $300, or $25 on $500.",
       `Direct referrer bonuses: ${PACKAGE_BONUS_RULES.map((rule) => `$${rule.packageAmount} package = $${rule.referrerBonus}`).join("; ")}.`,
       "Only the direct referrer receives the package-specific referral bonus. There are no level 2 or level 3 package commissions.",
       "Self-referrals, fake or duplicate accounts, false information, spam, misleading claims, abuse, and attempts to bypass the rules may lead to withheld bonuses or account review.",

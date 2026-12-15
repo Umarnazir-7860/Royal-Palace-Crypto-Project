@@ -3,9 +3,9 @@ begin;
 update public.packages
 set activation_reward_usd = case amount_usd
   when 50 then 0
-  when 100 then 1
-  when 200 then 2
-  when 300 then 3
+  when 100 then 5
+  when 200 then 5
+  when 300 then 5
   when 500 then 5
 end
 where amount_usd in (50, 100, 200, 300, 500);
@@ -195,13 +195,6 @@ set search_path = pg_catalog, public
 as $$
 declare
   user_profile public.profiles%rowtype;
-  selected_multiplier numeric(10, 4);
-  sync_time timestamptz := clock_timestamp();
-  session_ends_at timestamptz;
-  rate_segment_starts_at timestamptz;
-  rate_segment_base numeric(20, 6);
-  rate_segment_progress numeric;
-  expected_accrual numeric(20, 6);
 begin
   if auth.uid() is null or auth.uid() <> p_user_id then
     raise exception 'Authentication required';
@@ -218,50 +211,6 @@ begin
   if user_profile.last_mined_at is null
     or user_profile.last_mined_at <= clock_timestamp() - interval '24 hours' then
     return;
-  end if;
-
-  selected_multiplier := public.get_current_mining_multiplier(p_user_id);
-  session_ends_at := user_profile.last_mined_at + interval '24 hours';
-  rate_segment_starts_at := coalesce(
-    user_profile.mining_session_rate_changed_at,
-    user_profile.last_mined_at
-  );
-  rate_segment_base := user_profile.mining_session_rate_base_credited;
-  rate_segment_progress := case
-    when rate_segment_starts_at >= session_ends_at then 1
-    else least(
-      1::numeric,
-      greatest(
-        0::numeric,
-        extract(epoch from (least(sync_time, session_ends_at) - rate_segment_starts_at))
-      ) / extract(epoch from (session_ends_at - rate_segment_starts_at))
-    )
-  end;
-  expected_accrual := least(
-    user_profile.mining_session_multiplier,
-    floor(
-      (
-        rate_segment_base
-        + greatest(
-          0::numeric,
-          user_profile.mining_session_multiplier - rate_segment_base
-        ) * rate_segment_progress
-      ) * 1000000
-    ) / 1000000
-  );
-
-  if selected_multiplier >= 0.6
-    and user_profile.mining_session_credited <= selected_multiplier
-    and (
-      selected_multiplier <> user_profile.mining_session_multiplier
-      or user_profile.mining_session_credited > expected_accrual
-    ) then
-    update public.profiles
-    set mining_session_multiplier = selected_multiplier,
-        mining_session_rate_changed_at = sync_time,
-        mining_session_rate_base_credited = user_profile.mining_session_credited,
-        updated_at = sync_time
-    where id = p_user_id;
   end if;
 end;
 $$;
@@ -447,6 +396,428 @@ revoke all on function public.claim_daily_mining_reward() from public, anon;
 grant execute on function public.claim_daily_mining_reward() to authenticated;
 revoke all on function public.get_current_mining_multiplier(uuid) from public, anon;
 grant execute on function public.get_current_mining_multiplier(uuid) to authenticated;
+
+create or replace function public.grant_package_activation_reward()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  reward_amount numeric(20, 6);
+begin
+  select p.activation_reward_usd
+  into reward_amount
+  from public.packages p
+  join public.deposits d
+    on d.id = new.deposit_id
+   and d.user_id = new.user_id
+   and d.package_id = new.package_id
+   and d.status = 'confirmed'
+  where p.id = new.package_id
+    and new.status = 'active';
+
+  if not found or reward_amount <= 0 then
+    return new;
+  end if;
+
+  update public.user_packages
+  set activation_reward_usd = reward_amount
+  where id = new.id
+    and activation_reward_usd = 0;
+
+  if found then
+    update public.profiles
+    set available_balance = available_balance + reward_amount,
+        updated_at = now()
+    where id = new.user_id;
+
+    insert into public.transactions (user_id, type, amount)
+    values (new.user_id, 'package_reward', reward_amount);
+  end if;
+
+  return new;
+end;
+$$;
+
+revoke all on function public.grant_package_activation_reward() from public, anon, authenticated;
+drop trigger if exists grant_package_activation_reward on public.user_packages;
+create trigger grant_package_activation_reward
+after insert on public.user_packages
+for each row execute function public.grant_package_activation_reward();
+
+create or replace function public.grant_package_referral_rewards(p_deposit_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  selected_deposit public.deposits%rowtype;
+  selected_package public.packages%rowtype;
+  direct_referrer uuid;
+  direct_bonus numeric(20, 6);
+begin
+  select * into selected_deposit
+  from public.deposits
+  where id = p_deposit_id
+    and status = 'confirmed';
+  if not found then
+    return;
+  end if;
+
+  select * into selected_package
+  from public.packages
+  where id = selected_deposit.package_id
+    and is_active = true;
+  if not found then
+    return;
+  end if;
+
+  direct_bonus := case selected_package.amount_usd
+    when 100 then 5
+    when 200 then 15
+    when 300 then 20
+    when 500 then 25
+    else 0
+  end;
+
+  select referrer_id into direct_referrer
+  from public.referrals
+  where user_id = selected_deposit.user_id
+    and level = 1;
+
+  if direct_referrer is not null and direct_bonus > 0 then
+    insert into public.referral_commissions (
+      deposit_id, referrer_id, investor_id, level, amount_usd
+    )
+    values (
+      selected_deposit.id, direct_referrer, selected_deposit.user_id, 1, direct_bonus
+    )
+    on conflict (deposit_id, referrer_id, level) do nothing;
+
+    if found then
+      update public.profiles
+      set available_balance = available_balance + direct_bonus,
+          updated_at = now()
+      where id = direct_referrer;
+    end if;
+  end if;
+
+end;
+$$;
+
+revoke all on function public.grant_package_referral_rewards(uuid) from public, anon, authenticated;
+
+create or replace function public.settle_confirmed_deposit(p_deposit_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  selected_deposit public.deposits%rowtype;
+  selected_package public.packages%rowtype;
+begin
+  select * into selected_deposit
+  from public.deposits
+  where id = p_deposit_id
+  for update;
+
+  if not found or selected_deposit.status <> 'confirmed' then
+    raise exception 'Only confirmed deposits can be settled';
+  end if;
+  if exists (select 1 from public.user_packages where deposit_id = selected_deposit.id) then
+    raise exception 'Deposit has already been settled';
+  end if;
+
+  select * into selected_package
+  from public.packages
+  where id = selected_deposit.package_id and is_active = true
+  for share;
+
+  if not found or selected_package.amount_usd <> selected_deposit.expected_amount then
+    raise exception 'Package is unavailable or its amount does not match';
+  end if;
+
+  insert into public.user_packages (user_id, package_id, deposit_id, invested_amount)
+  values (
+    selected_deposit.user_id,
+    selected_deposit.package_id,
+    selected_deposit.id,
+    selected_package.amount_usd
+  );
+
+  update public.profiles
+  set invested_balance = invested_balance + selected_package.amount_usd,
+      updated_at = now()
+  where id = selected_deposit.user_id;
+  if not found then
+    raise exception 'Profile does not exist';
+  end if;
+
+  perform public.grant_package_referral_rewards(selected_deposit.id);
+end;
+$$;
+
+revoke all on function public.settle_confirmed_deposit(uuid) from public, anon, authenticated;
+
+create or replace function public.process_verified_deposit(
+  p_user_id uuid,
+  p_tx_hash text,
+  p_chain text,
+  p_package_id uuid,
+  p_amount_usd numeric,
+  p_from_address text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  selected_package public.packages%rowtype;
+  new_deposit_id uuid;
+begin
+  if p_chain not in ('TRON', 'BSC') then
+    raise exception 'Unsupported chain';
+  end if;
+  if not exists (select 1 from public.profiles where id = p_user_id) then
+    raise exception 'Profile does not exist';
+  end if;
+
+  select * into selected_package
+  from public.packages
+  where id = p_package_id and is_active = true
+  for share;
+
+  if not found or selected_package.amount_usd <> p_amount_usd then
+    raise exception 'Package amount does not match';
+  end if;
+
+  insert into public.deposits (
+    user_id, package_id, chain, tx_hash, from_address, amount_usd, status
+  )
+  values (
+    p_user_id, p_package_id, p_chain, lower(p_tx_hash),
+    p_from_address, p_amount_usd, 'confirmed'
+  )
+  returning id into new_deposit_id;
+
+  insert into public.user_packages (
+    user_id, package_id, deposit_id, invested_amount
+  )
+  values (
+    p_user_id, p_package_id, new_deposit_id, p_amount_usd
+  );
+
+  update public.profiles
+  set invested_balance = invested_balance + p_amount_usd,
+      updated_at = now()
+  where id = p_user_id;
+
+  perform public.grant_package_referral_rewards(new_deposit_id);
+  return new_deposit_id;
+end;
+$$;
+
+revoke all on function public.process_verified_deposit(uuid, text, text, uuid, numeric, text) from public, anon, authenticated;
+grant execute on function public.process_verified_deposit(uuid, text, text, uuid, numeric, text) to service_role;
+
+create or replace function public.purchase_package_with_balance(p_package_id uuid, p_request_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  current_user_id uuid := auth.uid();
+  profile_row public.profiles%rowtype;
+  selected_package public.packages%rowtype;
+  existing_user_package public.user_packages%rowtype;
+  selected_package_name text;
+  new_deposit_id uuid;
+  balance_after numeric(20, 6);
+begin
+  if current_user_id is null then
+    raise exception 'Authentication required';
+  end if;
+  if p_request_id is null then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_REQUEST');
+  end if;
+
+  select * into profile_row
+  from public.profiles
+  where id = current_user_id
+  for update;
+  if not found then
+    raise exception 'Profile does not exist';
+  end if;
+
+  select * into existing_user_package
+  from public.user_packages
+  where user_id = current_user_id
+    and balance_purchase_request_id = p_request_id;
+  if found then
+    if existing_user_package.package_id <> p_package_id then
+      return jsonb_build_object('ok', false, 'code', 'IDEMPOTENCY_CONFLICT');
+    end if;
+    select p.name into selected_package_name
+    from public.packages p
+    where p.id = existing_user_package.package_id;
+    return jsonb_build_object(
+      'ok', true,
+      'package_name', selected_package_name,
+      'amount', existing_user_package.invested_amount,
+      'balance_after', profile_row.available_balance
+    );
+  end if;
+
+  select * into selected_package
+  from public.packages
+  where id = p_package_id
+    and is_active = true
+  for share;
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'PACKAGE_UNAVAILABLE');
+  end if;
+
+  if profile_row.available_balance < selected_package.amount_usd then
+    return jsonb_build_object('ok', false, 'code', 'INSUFFICIENT_BALANCE');
+  end if;
+
+  update public.profiles
+  set available_balance = available_balance - selected_package.amount_usd,
+      invested_balance = invested_balance + selected_package.amount_usd,
+      updated_at = now()
+  where id = current_user_id
+    and available_balance >= selected_package.amount_usd
+  returning available_balance into balance_after;
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'INSUFFICIENT_BALANCE');
+  end if;
+
+  insert into public.deposits (
+    user_id, package_id, chain, tx_hash, amount_usd, status
+  )
+  values (
+    current_user_id,
+    selected_package.id,
+    'BALANCE',
+    'balance:' || p_request_id::text,
+    selected_package.amount_usd,
+    'confirmed'
+  )
+  returning id into new_deposit_id;
+
+  insert into public.user_packages (
+    user_id, package_id, deposit_id, invested_amount, balance_purchase_request_id
+  )
+  values (
+    current_user_id,
+    selected_package.id,
+    new_deposit_id,
+    selected_package.amount_usd,
+    p_request_id
+  );
+
+  perform public.grant_package_referral_rewards(new_deposit_id);
+
+  balance_after := (
+    select available_balance
+    from public.profiles
+    where id = current_user_id
+  );
+
+  return jsonb_build_object(
+    'ok', true,
+    'package_name', selected_package.name,
+    'amount', selected_package.amount_usd,
+    'balance_after', balance_after
+  );
+end;
+$$;
+
+revoke all on function public.purchase_package_with_balance(uuid, uuid) from public, anon;
+grant execute on function public.purchase_package_with_balance(uuid, uuid) to authenticated;
+
+do $repair$
+declare
+  activated_package record;
+  direct_referrer uuid;
+  referrer_bonus numeric(20, 6);
+begin
+  for activated_package in
+    select up.id,
+           up.user_id,
+           up.package_id,
+           up.activation_reward_usd,
+           p.activation_reward_usd as configured_reward,
+           d.id as deposit_id,
+           p.amount_usd
+    from public.user_packages up
+    join public.packages p on p.id = up.package_id
+    join public.deposits d
+      on d.id = up.deposit_id
+     and d.user_id = up.user_id
+     and d.status = 'confirmed'
+    where up.status = 'active'
+  loop
+    if activated_package.activation_reward_usd = 0
+      and activated_package.configured_reward > 0 then
+      update public.user_packages
+      set activation_reward_usd = activated_package.configured_reward
+      where id = activated_package.id
+        and activation_reward_usd = 0;
+
+      if found then
+        update public.profiles
+        set available_balance = available_balance + activated_package.configured_reward,
+            updated_at = now()
+        where id = activated_package.user_id;
+
+        insert into public.transactions (user_id, type, amount)
+        values (activated_package.user_id, 'package_reward', activated_package.configured_reward);
+      end if;
+    end if;
+
+    select referrer_id into direct_referrer
+    from public.referrals
+    where user_id = activated_package.user_id
+      and level = 1;
+
+    referrer_bonus := case activated_package.amount_usd
+      when 100 then 5
+      when 200 then 15
+      when 300 then 20
+      when 500 then 25
+      else 0
+    end;
+
+    if direct_referrer is not null and referrer_bonus > 0 then
+      insert into public.referral_commissions (
+        deposit_id, referrer_id, investor_id, level, amount_usd
+      )
+      values (
+        activated_package.deposit_id,
+        direct_referrer,
+        activated_package.user_id,
+        1,
+        referrer_bonus
+      )
+      on conflict (deposit_id, referrer_id, level) do nothing;
+
+      if found then
+        update public.profiles
+        set available_balance = available_balance + referrer_bonus,
+            updated_at = now()
+        where id = direct_referrer;
+      end if;
+    end if;
+
+  end loop;
+end;
+$repair$;
 
 notify pgrst, 'reload schema';
 

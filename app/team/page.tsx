@@ -139,7 +139,7 @@ export default function TeamPage() {
       <section className="mt-6 rounded-2xl border border-white/10 bg-white/[0.025] p-5">
         <h2 className="text-sm font-medium text-white">Direct referral bonuses</h2>
         <p className="mt-1 text-xs leading-5 text-white/45">
-          Earn the listed fixed bonus when a person you referred activates a package with confirmed payment.
+          Earn the listed fixed bonus when a person you directly referred activates a package with confirmed payment.
         </p>
         <ul className="mt-3 divide-y divide-white/[0.07]">
           {PACKAGE_BONUS_RULES.map((rule) => (
